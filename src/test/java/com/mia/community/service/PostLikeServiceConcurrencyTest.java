@@ -95,4 +95,48 @@ class PostLikeServiceConcurrencyTest {
         assertThat(successCount.get()).isEqualTo(1);
         assertThat(failures).allMatch(e -> e instanceof CustomException);
     }
+
+    @Test
+    void 같은_회원이_동시에_좋아요를_취소하면_한_번만_반영된다() throws InterruptedException {
+        // 다른 회원의 좋아요: 카운트가 두 번 줄어드는지 확인하는 용도
+        User otherUser = userRepository.save(new User("other@test.com", "password", "other", null));
+        postLikeService.addLike(postId, otherUser.getId());
+        // 테스트 대상 회원의 좋아요
+        postLikeService.addLike(postId, userId);
+        // 시작 상태: 행 2개, likeCount 2
+
+        int threadCount = 10;
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch ready = new CountDownLatch(threadCount);
+        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(threadCount);
+
+        List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
+
+        for (int i = 0; i < threadCount; i++) {
+            executor.submit(() -> {
+                ready.countDown();
+                try {
+                    start.await();
+                    postLikeService.removeLike(postId, userId);
+                } catch (Throwable e) {
+                    failures.add(e);
+                } finally {
+                    done.countDown();
+                }
+            });
+        }
+
+        ready.await();
+        start.countDown();
+        done.await();
+        executor.shutdown();
+
+        failures.forEach(e -> System.out.println("실패: " + e.getClass().getSimpleName() + " - " + e.getMessage()));
+
+        assertThat(postLikeRepository.existsByPostIdAndUserId(postId, userId)).isFalse();
+        assertThat(postLikeRepository.existsByPostIdAndUserId(postId, otherUser.getId())).isTrue();
+        assertThat(postStatRepository.findLikeCountByPostId(postId)).isEqualTo(1);
+        assertThat(failures).isEmpty();
+    }
 }

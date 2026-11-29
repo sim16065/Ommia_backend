@@ -49,13 +49,10 @@ public class PostLikeService {
     public PostLikeResponse removeLike(Long postId, Long userId) {
         validatePostExists(postId);
 
-        if (!postLikeRepository.existsByPostIdAndUserId(postId, userId)) {
-
-            return new PostLikeResponse(false, getLikeCount(postId));
+        int deletedCount = postLikeRepository.deleteByPostIdAndUserId(postId, userId);
+        if (deletedCount > 0) {
+            postStatRepository.decreaseLikeCount(postId);
         }
-
-        postLikeRepository.deleteById(new PostLike.PostLikeId(userId, postId));
-        postStatRepository.decreaseLikeCount(postId);
 
         return new PostLikeResponse(false, getLikeCount(postId));
     }

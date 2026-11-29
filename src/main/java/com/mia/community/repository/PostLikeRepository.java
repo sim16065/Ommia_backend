@@ -10,6 +10,10 @@ public interface PostLikeRepository extends JpaRepository<PostLike, PostLike.Pos
     boolean existsByPostIdAndUserId(Long postId, Long userId);
 
     @Modifying
+    @Query("DELETE FROM PostLike pl WHERE pl.postId = :postId AND pl.userId = :userId")
+    int deleteByPostIdAndUserId(@Param("postId") Long postId, @Param("userId") Long userId);
+
+    @Modifying
     @Query("DELETE FROM PostLike pl WHERE pl.postId = :postId")
     void deleteByPostId(@Param("postId") Long postId);
 }
