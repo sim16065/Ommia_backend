@@ -9,6 +9,7 @@ import com.mia.community.repository.PostStatRepository;
 import com.mia.community.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -27,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@DisplayName("게시물 좋아요 동시성 테스트")
 class PostLikeServiceConcurrencyTest {
 
     private Long userId;
@@ -59,7 +61,8 @@ class PostLikeServiceConcurrencyTest {
     }
 
     @Test
-    void 같은_회원이_동시에_좋아요를_누르면_한_번만_반영된다() throws InterruptedException {
+    @DisplayName("같은 회원이 동시에 좋아요를 누르면 한 번만 반영된다")
+    void addLike_concurrentSameUser_appliedOnce() throws InterruptedException {
         int threadCount = 10;
         ExecutorService executor = Executors.newFixedThreadPool(threadCount);
         CountDownLatch ready = new CountDownLatch(threadCount);
@@ -97,7 +100,8 @@ class PostLikeServiceConcurrencyTest {
     }
 
     @Test
-    void 같은_회원이_동시에_좋아요를_취소하면_한_번만_반영된다() throws InterruptedException {
+    @DisplayName("같은 회원이 동시에 좋아요를 취소하면 한 번만 반영된다")
+    void removeLike_concurrentSameUser_appliedOnce() throws InterruptedException {
         // 다른 회원의 좋아요: 카운트가 두 번 줄어드는지 확인하는 용도
         User otherUser = userRepository.save(new User("other@test.com", "password", "other", null));
         postLikeService.addLike(postId, otherUser.getId());
@@ -138,5 +142,51 @@ class PostLikeServiceConcurrencyTest {
         assertThat(postLikeRepository.existsByPostIdAndUserId(postId, otherUser.getId())).isTrue();
         assertThat(postStatRepository.findLikeCountByPostId(postId)).isEqualTo(1);
         assertThat(failures).isEmpty();
+    }
+
+    @Test
+    @DisplayName("서로 다른 회원 100명이 동시에 좋아요를 누르면 100개가 반영된다")
+    void addLike_concurrentDifferentUsers_allApplied() throws InterruptedException {
+        int threadCount = 100;
+
+        List<User> users = new ArrayList<>();
+        for (int i = 0; i < threadCount; i++) {
+            users.add (new User("user" + i + "@test.com", "password", "user" + i, null));
+        }
+        List<Long> userIds = userRepository.saveAll(users).stream()
+                .map(User::getId)
+                .toList();
+
+        CountDownLatch ready = new CountDownLatch(threadCount);
+        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(threadCount);
+        List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(threadCount)) {
+            for (Long id : userIds) {
+                executor.submit(() -> {
+                    ready.countDown();
+                   try {
+                       start.await();
+                       postLikeService.addLike(postId, id);
+                   } catch (Throwable e) {
+                       failures.add(e);
+                   } finally {
+                       done.countDown();
+                   }
+                });
+            }
+
+            ready.await();
+            start.countDown();
+            done.await();
+        }
+
+        failures.forEach(e -> System.out.println("실패: " +
+                e.getClass().getSimpleName() + " - " + e.getMessage()));
+
+        assertThat(failures).isEmpty();
+        assertThat(postLikeRepository.count()).isEqualTo(threadCount);
+        assertThat(postStatRepository.findLikeCountByPostId(postId)).isEqualTo(threadCount);
     }
 }
