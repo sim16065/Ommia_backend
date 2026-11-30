@@ -7,6 +7,7 @@ import com.mia.community.entity.PostLike;
 import com.mia.community.repository.PostLikeRepository;
 import com.mia.community.repository.PostRepository;
 import com.mia.community.repository.PostStatRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,7 +33,12 @@ public class PostLikeService {
             throw new CustomException(ErrorCode.ALREADY_LIKED_POST);
         }
 
-        postLikeRepository.save(new PostLike(userId, postId));
+        try {
+            postLikeRepository.saveAndFlush(new PostLike(userId, postId));
+        } catch (DataIntegrityViolationException e) {
+            throw new CustomException(ErrorCode.ALREADY_LIKED_POST);
+        }
+
         postStatRepository.increaseLikeCount(postId);
 
         return new PostLikeResponse(true, getLikeCount(postId));
@@ -43,13 +49,10 @@ public class PostLikeService {
     public PostLikeResponse removeLike(Long postId, Long userId) {
         validatePostExists(postId);
 
-        if (!postLikeRepository.existsByPostIdAndUserId(postId, userId)) {
-
-            return new PostLikeResponse(false, getLikeCount(postId));
+        int deletedCount = postLikeRepository.deleteByPostIdAndUserId(postId, userId);
+        if (deletedCount > 0) {
+            postStatRepository.decreaseLikeCount(postId);
         }
-
-        postLikeRepository.deleteById(new PostLike.PostLikeId(userId, postId));
-        postStatRepository.decreaseLikeCount(postId);
 
         return new PostLikeResponse(false, getLikeCount(postId));
     }
